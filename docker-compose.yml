@@ -1,0 +1,90 @@
+name: stayclose-reminder
+
+services:
+  mysql:
+    image: mysql:8.0
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h127.0.0.1 -uroot -proot --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+    networks:
+      - internal
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    networks:
+      - internal
+
+  migrate:
+    image: mysql:8.0
+    environment:
+      MYSQL_PWD: root
+    volumes:
+      - ./migrations:/migrations:ro
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        mysql -hmysql -uroot < /migrations/001_init.sql
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - internal
+
+  reminder:
+    build: .
+    env_file: .env
+    environment:
+      MYSQL_DSN: "root:root@tcp(mysql:3306)/stayclose_reminder?charset=utf8mb4&parseTime=True&loc=Asia%2FShanghai"
+      REDIS_ADDR: redis:6379
+      REMINDER_HTTP_ADDR: ":8081"
+      REMINDER_GRPC_ADDR: ":9090"
+    ports:
+      - "8081:8081"
+      - "9090:9090"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/healthz >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - internal
+      - stayclose
+
+volumes:
+  mysql_data:
+  redis_data:
+
+networks:
+  internal:
+  stayclose:
+    external: true

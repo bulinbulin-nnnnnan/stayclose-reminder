@@ -1,0 +1,4 @@
+.env
+reminder
+*.log
+.DS_Store
